@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shape number simulator</title>
+<meta name="claude:search" content="Step-by-step simulation of finding the shape number of a closed boundary from its 4-directional Freeman chain code. Trace the shape, compute the circular first difference, then compare rotations. Accepts your own chain code.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* layout: controls on top, drawing left, working right */
+:root{--bg:#f4f8fa;--card:#fff;--fg:#0b1f33;--mute:#5c6b7a;--line:#d3e2e7;--teal:#0f7c8c;--amb:#a9610a;--tint:#ddeef0;--warm:#fbf0dc;--on:#fff}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0b1520;--card:#122131;--fg:#e8f0f5;--mute:#9db0bf;--line:#28404f;--teal:#4fc1cf;--amb:#f0ad4e;--tint:#16394a;--warm:#3a2d18;--on:#06222a;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0b1520;--card:#122131;--fg:#e8f0f5;--mute:#9db0bf;--line:#28404f;--teal:#4fc1cf;--amb:#f0ad4e;--tint:#16394a;--warm:#3a2d18;--on:#06222a;color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif}
+main{max-width:1040px;margin:auto;padding-block:20px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+h1{font:700 28px/1.2 Cambria,Georgia,serif;margin:0 0 4px}p{margin:0}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.bar{margin:14px 0}
+button,input{font:inherit;color:var(--fg);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:7px 14px}
+button{cursor:pointer}button.main{background:var(--teal);color:var(--on);border-color:var(--teal);font-weight:600;min-width:90px}
+button:disabled{opacity:.45;cursor:default}:focus-visible{outline:3px solid var(--amb);outline-offset:2px}
+input{font-family:ui-monospace,Consolas,monospace;letter-spacing:2px;width:13em;max-width:100%}
+.cols{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:14px}@media(max-width:760px){.cols{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;min-width:0}
+svg{width:100%;height:auto;max-height:420px;display:block}
+.step{font-size:13px;font-weight:700;color:var(--teal)}
+#say{background:var(--warm);border-radius:10px;padding:10px 14px;margin:8px 0 12px;min-height:3.2em;font-size:17px}
+h2{font-size:14px;margin:10px 0 4px;color:var(--mute);font-weight:600}
+.cells{display:flex;flex-wrap:wrap;gap:4px}
+.c{width:30px;height:34px;display:grid;place-items:center;border:1px solid var(--line);border-radius:6px;font:600 18px ui-monospace,Consolas,monospace}
+.c.cur{background:var(--amb);border-color:var(--amb);color:var(--on)}.c.prev{background:var(--tint);border:2px dashed var(--teal)}
+ol{margin:4px 0 0;padding:0;list-style:none;font:17px/1.6 ui-monospace,Consolas,monospace;letter-spacing:2px}
+li{padding:0 8px;border-radius:6px}li.min{background:var(--tint);font-weight:700;color:var(--teal)}
+#err{color:var(--amb);font-weight:600}
+body{margin:0}
+*{box-sizing:border-box}
+</style>
+</head>
+<body>
+<main>
+<h1>Shape number simulator</h1>
+<p>Code: <b>0</b> right, <b>1</b> up, <b>2</b> left, <b>3</b> down. The orange dot marks the start.</p>
+<div class="row bar"><label for="code">Chain code</label><input id="code" inputmode="numeric" value="10103322"><button id="load">Load</button>
+<button data-ex="10103322">Lecture example</button><button data-ex="001223">Rectangle</button><button data-ex="000111222333">Square</button><span id="err" role="alert"></span></div>
+<div class="row bar"><button id="play" class="main">Play</button><button id="back">Back</button><button id="next">Next step</button><button id="reset">Restart</button>
+<label for="spd">Speed</label><select id="spd" style="font:inherit;padding:7px;border-radius:8px;background:var(--card);color:var(--fg);border:1px solid var(--line)"><option value="2600">Slow</option><option value="1500" selected>Normal</option><option value="700">Fast</option></select></div>
+<div class="cols">
+<div class="card"><svg id="svg" role="img" aria-label="Boundary traced from the chain code"></svg></div>
+<div class="card"><div class="step" id="phase" ></div><div id="say" aria-live="polite"></div>
+<h2>Chain code</h2><div class="cells" id="cc"></div>
+<h2>First difference: (current − previous) mod 4</h2><div class="cells" id="fd"></div>
+<h2>Rotations of the first difference</h2><ol id="rot"></ol></div>
+</div></main>
+<script>
+const $=i=>document.getElementById(i),D=[[1,0],[0,-1],[-1,0],[0,1]],NAME=['right','up','left','down'];
+let code,diff,rots,n,f=0,timer=null;
+function load(t){const s=t.replace(/[\s,]/g,'');let m='';
+ if(!/^[0-3]{4,16}$/.test(s))m='Use 4 to 16 digits, each 0, 1, 2 or 3.';
+ else{const c=[...s].map(Number),e=c.reduce((p,d)=>[p[0]+D[d][0],p[1]+D[d][1]],[0,0]);
+  if(e[0]||e[1])m='This boundary is not closed. Right and left steps must match, as must up and down.';
+  else{code=c;n=c.length;diff=c.map((d,i)=>(d-c[(i+n-1)%n]+4)%4);rots=diff.map((_,i)=>diff.slice(i).concat(diff.slice(0,i)).join(''));f=0;stop();$('code').value=s;draw();}}
+ $('err').textContent=m;}
+const total=()=>3*n+1;
+function cells(id,arr,shown,cur,prev){$(id).innerHTML=arr.map((v,i)=>`<span class="c${i===cur?' cur':i===prev?' prev':''}">${i<shown?v:''}</span>`).join('');}
+function draw(){
+ const ph=f===0?0:f<=n?1:f<=2*n?2:f<=3*n?3:4, k=ph>=1&&ph<=3?(f-1)%n:-1;
+ let pts=[[0,0]];code.forEach(d=>{const p=pts[pts.length-1];pts.push([p[0]+D[d][0],p[1]+D[d][1]])});
+ const xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]),x0=Math.min(...xs)-.7,y0=Math.min(...ys)-.7,w=Math.max(...xs)-x0+.7,h=Math.max(...ys)-y0+.7,u=Math.max(w,h)/100;
+ let g='';for(let x=Math.ceil(x0);x<=x0+w;x++)g+=`<path d="M${x} ${y0}v${h}" stroke="var(--line)" stroke-width="${u*.4}"/>`;
+ for(let y=Math.ceil(y0);y<=y0+h;y++)g+=`<path d="M${x0} ${y}h${w}" stroke="var(--line)" stroke-width="${u*.4}"/>`;
+ const shown=ph===0?0:ph===1?k+1:n, prev=ph===2?(k+n-1)%n:-1;
+ for(let i=0;i<shown;i++){const a=pts[i],d=D[code[i]],hi=(ph===1||ph===2)&&i===k,pv=i===prev,col=hi?'var(--amb)':'var(--teal)',b=[a[0]+d[0],a[1]+d[1]];
+  g+=`<path d="M${a}L${b}" stroke="${col}" stroke-width="${u*(hi?3.2:1.8)}" stroke-linecap="round" ${pv?`stroke-dasharray="${u*4} ${u*3}"`:''}/>`;
+  const tx=b[0]-d[0]*.32,ty=b[1]-d[1]*.32;g+=`<path d="M${tx+d[0]*u*5} ${ty+d[1]*u*5}L${tx-d[1]*u*3} ${ty+d[0]*u*3}L${tx+d[1]*u*3} ${ty-d[0]*u*3}Z" fill="${col}"/>`;
+  g+=`<text x="${(a[0]+b[0])/2+d[1]*u*7}" y="${(a[1]+b[1])/2-d[0]*u*7}" font-size="${u*6.5}" font-weight="700" fill="${col}" text-anchor="middle" dominant-baseline="central">${code[i]}</text>`;}
+ pts.slice(0,n).forEach(p=>g+=`<circle cx="${p[0]}" cy="${p[1]}" r="${u*1.2}" fill="var(--mute)"/>`);
+ g+=`<circle cx="0" cy="0" r="${u*3}" fill="var(--amb)"/>`;
+ $('svg').setAttribute('viewBox',`${x0} ${y0} ${w} ${h}`);$('svg').innerHTML=g;
+ cells('cc',code,shown,ph<3?k:-1,prev);cells('fd',diff,ph<2?0:ph===2?k+1:n,ph===2?k:-1,-1);
+ const nr=ph<3?0:ph===3?k+1:n,min=rots.slice(0,nr).sort()[0];
+ $('rot').innerHTML=rots.slice(0,nr).map((r,i)=>`<li class="${r===min?'min':''}">${i+1}. ${r}${r===min?' ← smallest':''}</li>`).join('');
+ let say,title;
+ if(ph===0){title='Ready';say='Press Play, or use Next step and ask students to predict each value first.';}
+ if(ph===1){title=`Step 1 of 3: trace the boundary (${k+1}/${n})`;say=`Move <b>${NAME[code[k]]}</b>, so write <b>${code[k]}</b>.`;}
+ if(ph===2){title=`Step 2 of 3: first difference (${k+1}/${n})`;const a=code[k],b=code[prev],v=diff[k];
+  say=`(${a} − ${b}) mod 4 = <b>${v}</b>${k===0?'. The first digit uses the last one as “previous”':''}.<br>From ${NAME[b]} to ${NAME[a]}: ${['go straight','turn left 90°','turn back 180°','turn right 90°'][v]}.`;}
+ if(ph===3){title=`Step 3 of 3: rotate and compare (${k+1}/${n})`;say=`Start at digit ${k+1}: <b>${rots[k]}</b>. Smallest so far: <b>${min}</b>.`;}
+ if(ph===4){title='Result';say=`Shape number = <b>${min}</b>, order <b>${n}</b> (the number of digits).`;}
+ $('phase').textContent=title;$('say').innerHTML=say;$('back').disabled=f===0;$('next').disabled=f===total();}
+function stop(){clearInterval(timer);timer=null;$('play').textContent='Play';}
+function step(d){f=Math.max(0,Math.min(total(),f+d));draw();if(f===total())stop();}
+function start(){if(f===total())f=0;$('play').textContent='Pause';timer=setInterval(()=>step(1),+$('spd').value);step(1);}
+$('play').onclick=()=>timer?stop():start();$('next').onclick=()=>{stop();step(1)};$('back').onclick=()=>{stop();step(-1)};$('reset').onclick=()=>{stop();f=0;draw()};
+$('spd').onchange=()=>{if(timer){stop();start()}};$('load').onclick=()=>load($('code').value);$('code').onkeydown=e=>{if(e.key==='Enter')load(e.target.value)};
+document.querySelectorAll('[data-ex]').forEach(b=>b.onclick=()=>load(b.dataset.ex));
+load('10103322');
+</script>
+</body>
+</html>
